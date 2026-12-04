@@ -2,7 +2,7 @@
 
 An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`) and JWT login (the role comes from a signed token) are built. A first evaluation set is running; the UI is next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. A first evaluation set is running; growing it is next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -28,6 +28,8 @@ User (role) → question → retriever (filter: min_role_level <= user level)
 
 FastAPI: POST /login (username + password) → signed JWT with the user's role
          POST /ask (question + token) → role read from the token → the pipeline above → JSON answer
+
+Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, chat box → /ask with the token
 ```
 
 ---
@@ -49,7 +51,8 @@ FastAPI: POST /login (username + password) → signed JWT with the user's role
 ├── eval/
 │   ├── questions.json       # evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope)
 │   └── run_eval.py          # runs every question several times and prints pass rates
-├── ui/                      # Streamlit app (planned)
+├── ui/
+│   └── app.py               # Streamlit chat UI: login, chat, sources (calls the API over HTTP)
 ├── .env                     # GROQ_API_KEY and JWT_SECRET (not committed)
 ├── try_models.py            # lists the Groq models your API key can use
 ├── requirements.txt
@@ -233,6 +236,25 @@ python -m uvicorn app.main:app --reload
 ```
 
 Then open http://127.0.0.1:8000/docs. FastAPI builds this page from the code, so every endpoint can be tried there (see [API](#api-built)).
+
+To use the chat UI, keep the API running and start Streamlit in a second terminal (with the venv activated):
+
+```bash
+streamlit run ui/app.py
+```
+
+It opens http://localhost:8501. Log in with a demo user (see the [API](#api-built) section) and ask a question. Answers show their sources underneath. The UI talks to the API at `http://127.0.0.1:8000`; set the `API_URL` environment variable to use another address.
+
+What the UI does with each API reply:
+
+| API reply | What the user sees |
+|---|---|
+| 200 | The answer, with its sources |
+| 404 (off-topic) | The off-topic message in a yellow box |
+| 401 (token expired after 60 minutes) | Back to the login page with "Your session has expired" |
+| API not running | "Cannot reach the API ... Is the uvicorn server running?" |
+
+The UI never sends a role. It keeps only the token (in `st.session_state`, the memory Streamlit keeps for one browser tab) and sends it with each question; the server reads the role from it.
 
 ---
 
@@ -462,7 +484,7 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - [x] JWT login (`/login`, `/me`): the role comes from a signed token, not from the request
 - [ ] Grow the evaluation set to 30-40 questions (more lookups, multi-document questions)
 - [ ] Users stored in a database, HR-only endpoint to create users, admin upload
-- [ ] Streamlit chat UI with sources
+- [x] Streamlit chat UI with login and sources
 - [ ] Hybrid search (BM25 + vector), reranker, query rewriting, conversation memory
 - [ ] RAGAS evaluation (before/after comparison)
 - [ ] Docker, deployment, demo video
