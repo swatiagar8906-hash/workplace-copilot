@@ -15,7 +15,7 @@ cases = json.loads((Path(__file__).parent / "questions.json").read_text())
 
 
 def check(case, r):
-    if case["type"] == "restricted":
+    if case["type"] in ("restricted", "not_in_docs"):
         return r["answer"] == NO_ANSWER
     if case["type"] == "out_of_scope":
         return r["answer"] == OFF_TOPIC

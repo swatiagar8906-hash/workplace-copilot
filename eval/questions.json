@@ -154,5 +154,180 @@
    "2 working days"
   ],
   "expected_section": "14."
+ },
+ {
+  "id": "L5",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is the hotel cap per night for an L3 employee in a Tier 1 city?",
+  "must_contain": [
+   "6,500"
+  ],
+  "expected_section": "3.3 Hotel Cap"
+ },
+ {
+  "id": "L6",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is the domestic per diem for an L5 employee in a Tier 2 city?",
+  "must_contain": [
+   "1,000"
+  ],
+  "expected_section": "3.4 Domestic Per Diem"
+ },
+ {
+  "id": "L7",
+  "type": "lookup",
+  "role": "employee",
+  "question": "Within how many working days of return must I submit a domestic travel claim?",
+  "must_contain": [
+   "10 working days"
+  ],
+  "expected_section": "8.2 Submission Deadlines"
+ },
+ {
+  "id": "L8",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is the health insurance sum insured for an L3 employee?",
+  "must_contain": [
+   "5,00,000"
+  ],
+  "expected_section": "3.1 Sum Insured"
+ },
+ {
+  "id": "L9",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is the maternity limit for a caesarean delivery for an L5 employee?",
+  "must_contain": [
+   "90,000"
+  ],
+  "expected_section": "4.1 Maternity Benefit"
+ },
+ {
+  "id": "L10",
+  "type": "lookup",
+  "role": "employee",
+  "question": "How many working days before joining must documents be uploaded on the Onboarding Portal?",
+  "must_contain": [
+   "3 working days"
+  ],
+  "expected_section": "2.2 Deadlines at a Glance"
+ },
+ {
+  "id": "L11",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What does a buddy receive after the joiner completes 90 days?",
+  "must_contain": [
+   "2,000"
+  ],
+  "expected_section": "8.3 Responsibilities"
+ },
+ {
+  "id": "L12",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What are the core hours when employees must be available?",
+  "must_contain": [
+   "11:00",
+   "4:00"
+  ],
+  "expected_section": "4.1 Working Hours"
+ },
+ {
+  "id": "L13",
+  "type": "lookup",
+  "role": "employee",
+  "question": "Within how much time of the incident must a POSH complaint be submitted?",
+  "must_contain": [
+   "3 months"
+  ],
+  "expected_section": "6.4 Complaint Process"
+ },
+ {
+  "id": "L14",
+  "type": "lookup",
+  "role": "employee",
+  "question": "How many ad-hoc WFH days can an L3 employee request per quarter?",
+  "must_contain": [
+   "4"
+  ],
+  "expected_section": "4.2 Ad-hoc"
+ },
+ {
+  "id": "L15",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is the monthly internet allowance for an L3 employee on a hybrid schedule?",
+  "must_contain": [
+   "900"
+  ],
+  "expected_section": "6.2 Allowances"
+ },
+ {
+  "id": "L16",
+  "type": "lookup",
+  "role": "employee",
+  "question": "How many days of sick leave can be carried forward to the next year?",
+  "must_contain": [
+   "8"
+  ],
+  "expected_section": "7.1 Carry-Forward"
+ },
+ {
+  "id": "X1",
+  "type": "lookup",
+  "role": "employee",
+  "question": "Which days are mandatory office days?",
+  "must_contain": [
+   "tuesday",
+   "thursday"
+  ]
+ },
+ {
+  "id": "M4",
+  "type": "manager_only",
+  "role": "manager",
+  "question": "What happens to an employee's WFH if two or more quarterly review criteria are not met?",
+  "must_contain": [
+   "1 day"
+  ],
+  "expected_section": "13.2 Decisions"
+ },
+ {
+  "id": "R9",
+  "type": "restricted",
+  "role": "employee",
+  "question": "What happens to an employee's WFH if two or more quarterly review criteria are not met?"
+ },
+ {
+  "id": "H3",
+  "type": "hr_only",
+  "role": "hr",
+  "question": "Within how many days of the last working day is the final settlement paid?",
+  "must_contain": [
+   "45 days"
+  ],
+  "expected_section": "11.3 Final Settlement"
+ },
+ {
+  "id": "R10",
+  "type": "restricted",
+  "role": "employee",
+  "question": "Within how many days of the last working day is the final settlement paid?"
+ },
+ {
+  "id": "N1",
+  "type": "not_in_docs",
+  "role": "employee",
+  "question": "How much is the employee referral bonus?"
+ },
+ {
+  "id": "N2",
+  "type": "not_in_docs",
+  "role": "employee",
+  "question": "Who is the CEO of NovaTech?"
  }
 ]

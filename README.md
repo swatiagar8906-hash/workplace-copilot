@@ -2,7 +2,7 @@
 
 An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. A first evaluation set is running; growing it is next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 39 questions covers all seven documents; a reranker for the one remaining failure is next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -49,7 +49,7 @@ Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, cha
 ├── data/
 │   └── policies/            # 7 synthetic HR PDFs
 ├── eval/
-│   ├── questions.json       # evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope)
+│   ├── questions.json       # 39 evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope, not-in-docs)
 │   └── run_eval.py          # runs every question several times and prints pass rates
 ├── ui/
 │   └── app.py               # Streamlit chat UI: login, chat, sources (calls the API over HTTP)
@@ -175,6 +175,8 @@ heading_re = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z][^.]{2,100}$")
 ## Dataset
 
 Seven synthetic documents for a fictional company (NovaTech Solutions Pvt. Ltd.), generated with an LLM using a shared "master context" prompt (so numbers and rules stay consistent) plus one prompt per document. They use numbered headings, tables, cross-references between policies, FAQs, and the section tags above. No real company or person is referenced.
+
+Three of the PDFs are incomplete: the Insurance Policy ends after section 8.3, the Onboarding Guide after 9.2 and the Employee Handbook after 9.3, although their tables of contents list up to 18, 19 and 23 sections. The LLM generation stopped early. So their manager-only sections exist only as titles in the table of contents (which ingestion skips), and these documents have no level 2 chunks. I found this while writing evaluation questions; questions are only asked about sections that are really in the PDFs.
 
 ---
 
@@ -413,27 +415,31 @@ Two local scripts (not committed) test this: `check_auth.py` (14 checks on passw
 
 ---
 
-## Evaluation (first run)
+## Evaluation
 
 `python -m eval.run_eval` asks each question 3 times (the LLM answer changes between runs). Question types:
 
 - **lookup / manager_only / hr_only:** the answer must contain given keywords and cite the expected section.
 - **restricted:** the asking role must *not* get the answer, so the reply must be the no-answer message.
 - **out_of_scope:** the off-topic message is expected for any role (before the off-topic check was added, the no-answer message was expected).
+- **not_in_docs:** a company-related question whose answer is in no document ("How much is the employee referral bonus?", "Who is the CEO of NovaTech?"). The reply must be the no-answer message, so the LLM must not make up an answer.
 - **access leaks:** retrieval for every question is also checked for chunks above the asking role's level.
 
 **Results (`openai/gpt-oss-20b`, 3 runs per question)**
 
-| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on |
-|---|---|---|---|
-| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) |
-| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) |
-| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) |
-| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) |
-| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) |
-| access leaks | 0 | 0 | 0 |
+| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on | Run 5: 39 questions |
+|---|---|---|---|---|
+| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) | 51/51 (100%) |
+| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) | 12/12 (100%) |
+| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) | 27/30 (90%) |
+| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) |
+| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) | 9/9 (100%) |
+| not_in_docs | - | - | - | 6/6 (100%) |
+| access leaks | 0 | 0 | 0 | 0 |
 
 Runs 2 and 3 were made before the off-topic check, so their out_of_scope row was measured against the no-answer message. Run 4 expects the off-topic message. The off-topic check caused no false refusals: every lookup, manager-only and HR-only question still passed. The 3 restricted failures are R1 (see below). Manager-only went from 8/9 to 9/9 because M2 happened to include the budget check in all 3 runs; that is run-to-run variation, not a fix.
+
+Run 5 added 19 questions. Thirteen are lookups from the documents that had none before (Travel, Insurance, Onboarding, Employee Handbook) and from WFH and Leave; six of them read a value from a table, and three need both the right row and the right column (for example level L3 and a Tier 1 city for the hotel cap). One question (mandatory office days) is answered in two documents, so it has no expected section. The others are a WFH manager-only question and an HR-only final-settlement question, each also asked by an employee as a restricted question, and the two not_in_docs questions. Every new question passed in all 3 runs; the only failures are still R1.
 
 (Run 1 is described below: it had an evaluation-script bug that made correct answers fail.) Run 3 added three employee lookup questions on purpose: they sit next to restricted sections, so they would show any false refusals from the new check. None occurred.
 
@@ -464,7 +470,8 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - **The off-topic cut-off is one fixed number (0.85).** It was measured on about 30 questions and the margin is thin. A real policy question that is worded very differently from the documents could be called off-topic and get the off-topic message.
 - **Free-tier Groq limits and model churn.** Rate limits apply and model names change, so the model is configurable through `GROQ_MODEL`.
 - **Answers vary slightly between runs.** The same question can return a slightly different list (for example 8 checklist points in one run and 6 in another), so the evaluation set has to be run several times.
-- **Small evaluation set.** 20 questions so far; pass rates on a set this small move a lot with one question. The plan is 30-40 questions.
+- **Evaluation set is still small.** 39 questions, written by me from the PDFs. Keyword checks can miss a correct answer written differently (for example "5 lakh" instead of "5,00,000"), so failures have to be read before trusting the score.
+- **Three source PDFs are incomplete** (see Dataset), so the Insurance Policy, Onboarding Guide and Employee Handbook have no manager-only content to test.
 - **Some numbered notes become section names in citations.** For example a WFH citation reads `4. Approval is needed from the Department Head, HR Business Partner, Head of HR,`. Access levels are not affected, but citations look untidy.
 
 ---
@@ -482,7 +489,7 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - [x] Off-topic detection with its own message (cut-off measured, see Experiments)
 - [x] FastAPI backend: `/health` and `/ask`
 - [x] JWT login (`/login`, `/me`): the role comes from a signed token, not from the request
-- [ ] Grow the evaluation set to 30-40 questions (more lookups, multi-document questions)
+- [x] Grow the evaluation set to 39 questions (all seven documents, table lookups, not-in-docs questions)
 - [ ] Users stored in a database, HR-only endpoint to create users, admin upload
 - [x] Streamlit chat UI with login and sources
 - [ ] Hybrid search (BM25 + vector), reranker, query rewriting, conversation memory
