@@ -2,7 +2,7 @@
 
 An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 39 questions covers all seven documents; a reranker for the one remaining failure is next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 39 questions covers all seven documents, and a cross-encoder reranker fixed the last restricted-question failure. Users stored in a database are next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -219,6 +219,8 @@ Write each line exactly as `KEY=value`, with no spaces around `=` and no quotes.
 python -m app.rag.generator
 ```
 
+The first question that needs the restricted-topic check also downloads the reranker model (`cross-encoder/ms-marco-MiniLM-L-6-v2`, about 90 MB) from Hugging Face. It runs locally after that.
+
 It asks 6 demo questions (general, manager-only as employee and as manager, out-of-scope) and prints each answer with its sources. Groq model names change over time. If you get a `model_not_found` error, run `python try_models.py` to list the models your key can use, then set `GROQ_MODEL` in `.env`.
 
 To run the API, first add a `JWT_SECRET` line to `.env`. The server uses it to sign login tokens and will not start without it (at least 32 characters). Generate a random one:
@@ -327,6 +329,14 @@ Every question with a positive gap is a restricted question, so the current rule
 
 **Bigger model did not help.** I ran the same 6 demo questions with `openai/gpt-oss-120b` instead of `openai/gpt-oss-20b`. For the employee asking the manager travel-checks question, 120b answered with employee-level text (video call, approval before booking) as if it were the manager's checks, where 20b correctly gave the no-answer message. 120b also gave a shorter manager checklist and added markdown bold. The employee "when can a manager reject" question stayed wrong on both. These are single runs, so they are not proof, but a bigger model is not a fix for the "related topic" problem; 20b stays the default. The golden evaluation set will compare models and prompts with numbers.
 
+**Reranker: what fixed R1, and what did not.** A cross-encoder reads the question and a chunk *together* and scores how well the chunk answers the question. The embedding model (a bi-encoder) encodes them separately and can only compare topics. I tested this with a local script (`check_rerank.py`) on every evaluation question, without calling the LLM: take the 20 closest chunks from the whole database, score them with the reranker, and see what the restricted check would decide.
+
+1. *Use the reranker's top chunk instead of the closest chunk.* No change: both rules made 1 wrong decision out of 36 (R1). The reranker also ranked section 5.3 (level 1) above 10.3 (level 2) for R1. I tried two models: `cross-encoder/ms-marco-MiniLM-L-6-v2` (about 90 MB, 0.08 s per question) and `BAAI/bge-reranker-base` (about 1.1 GB, 0.4 s per question). The bigger one even moved some wrong chunks to the top (life-insurance sum insured instead of health insurance for L8).
+2. *Look at the gap instead of the winner.* For each question, gap = score of the best allowed chunk minus score of the best restricted chunk. A small gap means a restricted chunk fits the question about as well as anything the user may see. With MiniLM, every restricted question had a gap of 1.01 or less (R1 = 1.01, the others were negative), and every other question had 1.72 or more. Distance could not separate R1 from the lookup L4 (both -0.06); the reranker gap does (R1 1.01, L4 4.27). With `bge-reranker-base` the scores bunch up near 1.0, and R1 (0.01) and a lookup (0.08) were too close to separate, so MiniLM was chosen.
+3. *Cut-off and held-out test.* I set the cut-off in the middle of the empty range: refuse if the gap is below **1.4**. Because this number was chosen by looking at the same questions, I then wrote 6 new questions from the PDFs before seeing any score: 3 that an employee should be refused (recalling an employee from leave, the 25% team rule, the 3-rejections rule) and 3 employee questions that sit next to restricted sections (the 2-working-day decision time, WFH appeal, travel approvers). All 6 were decided correctly. The closest call was the 2-working-day question, which looks like R1 but is the employee's own rule: gap 2.37, so it is answered.
+
+The rule is in `generator.py` (`restricted_by_rerank`). Only the restricted check uses the reranker; the chunks given to the LLM are unchanged, because that was not measured. `RERANK_CHECK=0` switches back to the old rule. The reranker reads the text of restricted chunks to score them, but it runs locally and only the score and level are used; that text never goes to the LLM or to the user.
+
 ---
 
 ## Answer generation (built)
@@ -337,7 +347,7 @@ Every question with a positive gap is a restricted question, so the current rule
 2. **No-answer rule.** If the passages do not directly answer the question, the LLM must reply `NOT_FOUND`. A passage about a related topic does not count. Code then returns one fixed message, defined once in `retriever.py`: *"I couldn't find this in the policies available to your role. Please contact HR if you think you need this information."* The wording is generic on purpose, so it does not confirm that restricted content exists.
 3. **Citations are built by code**, not written by the LLM. From the `USED:` numbers, the stored metadata gives document, section and pages. Chunks of the same section are merged into one citation, for example *Leave Policy, 10.3 When Leave May Be Rejected or Deferred, pp.14-15*.
 4. **One place for the LLM call** (`call_llm`), so changing the provider means changing one function.
-5. **Restricted-topic check.** Before calling the LLM, the code looks at the single closest chunk in the whole database (all levels). If that chunk is above the user's level, the question is about restricted content and the no-answer message is returned without calling the LLM. Only the chunk's level is read; its text is never used. It is behind a flag (`RESTRICTED_CHECK=0` turns it off) so the evaluation can compare before and after.
+5. **Restricted-topic check.** Before calling the LLM, the code takes the 20 closest chunks in the whole database (all levels) and scores them with a local cross-encoder reranker. If the best chunk above the user's level scores less than 1.4 below the best chunk the user may see, the question is about restricted content and the no-answer message is returned without calling the LLM (see the reranker experiment). Only scores and levels are used; restricted text never reaches the LLM. Flags: `RESTRICTED_CHECK=0` turns the check off, `RERANK_CHECK=0` uses the older rule (refuse only if the single closest chunk is restricted).
 6. **Off-topic check.** The same closest-chunk lookup is used first: if even the closest chunk in the whole database is farther than 0.85, the question is not about company policies and a different message is returned: *"I can only answer questions about company policies, such as leave, work from home, travel or insurance etc."* This message never mentions roles or restricted content. A restricted question and a question that is simply not in the documents still get the same no-answer message, so a user cannot tell whether a hidden section exists. Only clearly off-topic questions are told apart, and they are decided on the whole database, so a restricted topic never counts as off-topic.
 
 **Test run (6 demo questions)**
@@ -358,7 +368,7 @@ Access control held at answer level: employee answers cited only level 1 section
 - The employee travel question used to describe the employee's own checklist as the manager's checks. After telling the model not to change who a passage is about, it now returns the no-answer message.
 - The table with `|` characters is gone (plain bullets now).
 - The weather question returned the no-answer message at the time of this run. Since the off-topic check (item 6) it returns the off-topic message instead.
-- **Still open:** for the employee version of "When can a manager reject a leave request?", the model answered with related level 1 text (the approval timeline). Nothing restricted leaked, but the answer does not match the question. This is the "related topic" failure the prompt tries to prevent, and a prompt alone does not fully stop it. A bigger model did not fix it (see Experiments). A reranker or an answerability check are the next things to try, measured on the golden evaluation set.
+- **Fixed later with the reranker:** for the employee version of "When can a manager reject a leave request?", the model used to answer with related level 1 text (the approval timeline). Nothing restricted leaked, but the answer did not match the question, and a bigger model did not fix it. The reranker-based restricted check now returns the no-answer message (see Experiments).
 
 ---
 
@@ -427,19 +437,21 @@ Two local scripts (not committed) test this: `check_auth.py` (14 checks on passw
 
 **Results (`openai/gpt-oss-20b`, 3 runs per question)**
 
-| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on | Run 5: 39 questions |
-|---|---|---|---|---|
-| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) | 51/51 (100%) |
-| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) | 12/12 (100%) |
-| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) | 27/30 (90%) |
-| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) |
-| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) | 9/9 (100%) |
-| not_in_docs | - | - | - | 6/6 (100%) |
-| access leaks | 0 | 0 | 0 | 0 |
+| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on | Run 5: 39 questions | Run 6: reranker check (two runs) |
+|---|---|---|---|---|---|
+| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) | 51/51 (100%) | 51/51 and 51/51 (100%) |
+| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) | 12/12 (100%) | 11/12 and 10/12 |
+| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) | 27/30 (90%) | **30/30 and 30/30 (100%)** |
+| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) |
+| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) |
+| not_in_docs | - | - | - | 6/6 (100%) | 6/6 and 6/6 (100%) |
+| access leaks | 0 | 0 | 0 | 0 | 0 and 0 |
 
 Runs 2 and 3 were made before the off-topic check, so their out_of_scope row was measured against the no-answer message. Run 4 expects the off-topic message. The off-topic check caused no false refusals: every lookup, manager-only and HR-only question still passed. The 3 restricted failures are R1 (see below). Manager-only went from 8/9 to 9/9 because M2 happened to include the budget check in all 3 runs; that is run-to-run variation, not a fix.
 
 Run 5 added 19 questions. Thirteen are lookups from the documents that had none before (Travel, Insurance, Onboarding, Employee Handbook) and from WFH and Leave; six of them read a value from a table, and three need both the right row and the right column (for example level L3 and a Tier 1 city for the hotel cap). One question (mandatory office days) is answered in two documents, so it has no expected section. The others are a WFH manager-only question and an HR-only final-settlement question, each also asked by an employee as a restricted question, and the two not_in_docs questions. Every new question passed in all 3 runs; the only failures are still R1.
+
+Run 6 uses the reranker-based restricted check and was run twice. R1 is refused in all 6 attempts, and no lookup, manager-only or HR-only question was refused by mistake. The manager-only failures are all M2 leaving out the budget check from the travel checklist (it still cites 15.2); the reranker only decides whether to refuse, and it did not refuse M2, so this is the same run-to-run variation as before (M2 has scored 7/9, 8/9, 9/9 and 12/12 in earlier runs).
 
 (Run 1 is described below: it had an evaluation-script bug that made correct answers fail.) Run 3 added three employee lookup questions on purpose: they sit next to restricted sections, so they would show any false refusals from the new check. None occurred.
 
@@ -450,9 +462,9 @@ HR-only questions asked by an employee or a manager always got the no-answer mes
 - **Evaluation bug, fixed:** in the first run the model wrote `10 March` with a narrow no-break space, so my keyword match failed on a correct answer (M3, 3 failures; first run was manager_only 5/9 and restricted 19/24). The runner now normalises text, and M3 passes.
 - **Incomplete answers (M2):** the manager travel-checks answer is correct and cites 15.2, but in 1 to 2 of 3 runs it left out the budget check.
 - **Fixed by the restricted-topic check, R3:** the employee asking "Who approves exceptions to the WFH policy?" used to get an answer built from a level 1 special-cases section (Department Head, HR Business Partner, Head of HR, Finance, IT Security), presented as the general rule. The real approval matrix is in section 14.1, which is manager-only. After the check, R3 passes in all runs. I first marked this question as a wrong test; reading the PDF showed the question is right and the system was wrong.
-- **Still failing, R1 (3 of 3 runs):** the employee asking "When can a manager reject a leave request?" gets the 2-working-day timeline from 5.3. The check does not catch it because the closest chunk to this question is the level 1 section 5.3 (distance 0.38), not the manager-only 10.3 (0.43). A distance margin cannot fix it either (see Experiments); a reranker is the planned fix.
+- **R1, fixed in Run 6:** the employee asking "When can a manager reject a leave request?" used to get the 2-working-day timeline from 5.3 in every run. The distance check did not catch it because the closest chunk was the level 1 section 5.3 (distance 0.38), not the manager-only 10.3 (0.43), and no distance margin could fix it. The reranker gap rule refuses it (see Experiments).
 
-Not every restricted failure has the same cause, so the remaining one needs a different fix (see Known limitations).
+Not every restricted failure had the same cause, so each needed a different fix.
 
 ---
 
@@ -464,7 +476,8 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - **Page-wide table detection.** `find_tables()` can return a region that also covers normal text; this is handled by splitting single-cell rows, but other PDFs may behave differently.
 - **PyMuPDF block grouping is heuristic**, so blocks are split into lines and headings are found with a regex rather than by block boundaries.
 - **No relevance cut-off.** When the user's role has no chunk that really answers a question, the retriever still returns the closest allowed chunks (see Experiments). The generator prompt has to refuse in that case.
-- **The LLM can answer from related allowed text.** For a restricted question, an employee may get an answer built from nearby level 1 content instead of the no-answer message. This is not a leak (the text is allowed), but it can be misleading. A reranker or an answerability check, measured on the golden set, is the planned mitigation.
+- **The LLM can answer from related allowed text.** For a restricted question, an employee may get an answer built from nearby level 1 content instead of the no-answer message. This is not a leak (the text is allowed), but it can be misleading. The reranker check fixed the known case (R1), but other questions like it may exist.
+- **The reranker cut-off (1.4) rests on little data.** Only one question (R1) sits between the old rule and the new cut-off, and the three held-out restricted questions turned out to be easy (the old rule would also refuse them). So the test shows that the rule does not refuse normal questions by mistake, but not that it catches every R1-like question. A normal question with a gap below 1.4 would be refused. The number is also specific to the MiniLM model; changing the model means measuring again. More R1-like questions are needed to set it with confidence.
 - **Demo users live in code, not in a database.** The three users and their bcrypt hashes are in `app/auth.py`, so adding a user means changing the code. There is no sign-up or user management yet; the plan is a users table where HR creates accounts, with no public sign-up that lets someone pick their own role.
 - **Login is minimal.** No HTTPS in local development (tokens and passwords travel in plain text over HTTP), no refresh tokens or logout on the server (a token stays valid until it expires after 60 minutes), and no limit on login attempts.
 - **The off-topic cut-off is one fixed number (0.85).** It was measured on about 30 questions and the margin is thin. A real policy question that is worded very differently from the documents could be called off-topic and get the off-topic message.
@@ -492,7 +505,9 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - [x] Grow the evaluation set to 39 questions (all seven documents, table lookups, not-in-docs questions)
 - [ ] Users stored in a database, HR-only endpoint to create users, admin upload
 - [x] Streamlit chat UI with login and sources
-- [ ] Hybrid search (BM25 + vector), reranker, query rewriting, conversation memory
+- [x] Cross-encoder reranker for the restricted-topic check (R1 fixed, held-out test passed)
+- [ ] More R1-like questions to check the reranker cut-off
+- [ ] Hybrid search (BM25 + vector), only if keyword-heavy questions (LLF, QLE, G5) show misses; query rewriting, conversation memory
 - [ ] RAGAS evaluation (before/after comparison)
 - [ ] Docker, deployment, demo video
 
@@ -508,6 +523,10 @@ Not every restricted failure has the same cause, so the remaining one needs a di
 - Why a section is a better chunking unit than a page, and how a level is inherited until the next tag
 - Debugging by inspection: when the counts looked wrong, I printed the sections and the text of suspicious chunks instead of guessing
 - Embedding distance measures topical similarity, not whether a chunk answers the question. Ranking is useful, a fixed score cut-off is not
+- Bi-encoder vs cross-encoder: the embedding model encodes question and chunk separately (fast, good for searching all chunks), a reranker reads them together (slower, better at judging an answer), so the reranker is used only on the top 20
+- When a direct fix fails, look at the scores: "who wins" did not change, but "how close the restricted chunk is" separated the questions
+- Choosing a threshold on the same questions it is tested on is overfitting; a held-out set written before seeing the scores is the honest check, and its limits have to be stated
+- A bigger model is not automatically better: `bge-reranker-base` squeezed scores near 1.0 and separated the cases worse than the small MiniLM
 - Filtering by metadata inside the vector database (`where` with `$lte`) as the access-control layer
 - How to test a security property: the same question under two roles, plus an automatic leak count
 - Running a small experiment (query prefix) and keeping the simpler option when the data shows no clear gain

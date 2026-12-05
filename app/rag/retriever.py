@@ -19,6 +19,12 @@ OFF_TOPIC = ("I can only answer questions about company policies, such as leave,
 model = SentenceTransformer("BAAI/bge-small-en-v1.5")
 col = chromadb.PersistentClient(DB_PATH).get_collection("hr_policies")
 
+# Cross-encoder reranker: reads the question and a chunk together and scores how well
+# the chunk answers the question. Small (about 90 MB), runs locally, so chunk text never
+# leaves the machine. Loaded the first time it is needed.
+RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+_reranker = None
+
 
 def retrieve(query, role, k=5, max_distance=MAX_DISTANCE):
     
@@ -38,6 +44,18 @@ def retrieve(query, role, k=5, max_distance=MAX_DISTANCE):
             continue                      
         hits.append({"text": text, "meta": meta, "distance": dist})
     return hits           
+
+
+def rerank(query, hits):
+    """Return [(score, hit), ...] sorted by reranker score, best first."""
+    global _reranker
+    if not hits:
+        return []
+    if _reranker is None:
+        from sentence_transformers import CrossEncoder
+        _reranker = CrossEncoder(RERANK_MODEL)
+    scores = _reranker.predict([(query, h["text"]) for h in hits])
+    return sorted(zip((float(s) for s in scores), hits), key=lambda p: -p[0])
 
 
 def show(query, role, k=3):
