@@ -1,4 +1,4 @@
-"""Login helpers: demo users, password check and JWT tokens.
+"""Login helpers: password check against the users database, and JWT tokens.
 
 The role of a request comes from the signed token created here, never from the
 request body. Nothing in this file imports the RAG code, so it loads fast.
@@ -11,31 +11,17 @@ import bcrypt
 import jwt
 from dotenv import load_dotenv
 
+from app.db import DEMO_USERS, get_user
+
 load_dotenv()
 
 ALGORITHM = "HS256"
 TOKEN_MINUTES = 60
 
-# Demo accounts for the synthetic company. Only bcrypt hashes are stored here.
-# The demo passwords are listed in the README (they protect nothing real).
-USERS = {
-    "emp1": {
-        "role": "employee",
-        "password_hash": "$2b$12$dxEBTbA9NKyuei2A7rCvr..OJ9doIUNZBrdVNURItqjgg73Sr0tne",
-    },
-    "mgr1": {
-        "role": "manager",
-        "password_hash": "$2b$12$qEmOpxtOeo9c3R1jqAkTW.bXeS6swhs9m6STVC9eH0wbrYh65kcYa",
-    },
-    "hr1": {
-        "role": "hr",
-        "password_hash": "$2b$12$xKNHJ/YqlvfkS2pRiqn./OgeA5/Ks7RPmhGgiaHXrhymHgM3HJ0ta",
-    },
-}
-
-# Checked when the username does not exist, so a wrong username and a wrong
-# password take about the same time and look the same to the caller.
-_DUMMY_HASH = USERS["emp1"]["password_hash"].encode()
+# Users live in the database (app/db.py). This hash is checked when the username
+# does not exist, so a wrong username and a wrong password take about the same time
+# and look the same to the caller.
+_DUMMY_HASH = DEMO_USERS[0][3].encode()
 
 
 def _secret() -> str:
@@ -58,11 +44,11 @@ def verify_login(username: str, password: str) -> Optional[dict]:
     pw = password.encode()
     if len(pw) > 72:                       # bcrypt only reads the first 72 bytes
         return None
-    user = USERS.get(username)
-    stored = user["password_hash"].encode() if user else _DUMMY_HASH
+    user = get_user(username)              # from the users table, or None
+    stored = user.password_hash.encode() if user else _DUMMY_HASH
     ok = bcrypt.checkpw(pw, stored)
     if user and ok:
-        return {"username": username, "role": user["role"]}
+        return {"username": user.username, "role": user.role}
     return None
 
 

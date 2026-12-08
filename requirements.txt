@@ -22,3 +22,6 @@ bcrypt==5.0.0
 
 # Chat UI
 streamlit==1.50.0
+
+# User storage
+sqlalchemy==2.0.54

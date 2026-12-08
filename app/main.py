@@ -3,10 +3,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from app.auth import TOKEN_MINUTES, check_config, create_token, decode_token, verify_login
+from app.db import init_db
 from app.rag.generator import answer
 from app.rag.retriever import ROLE_LEVEL, OFF_TOPIC
 
 check_config()   # stop right away, with a clear message, if JWT_SECRET is missing
+init_db()        # create the users table (and the demo users) if they do not exist yet
 
 app = FastAPI(title="Workplace Copilot")
 
