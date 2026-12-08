@@ -16,6 +16,7 @@ DOCS = {
     "Employee Handbook (NT-HR-HBK-001, v2026.1).pdf": ("Employee Handbook", "handbook"),
     "Onboarding Documents (NT-HR-ONB-001, v2026.1).pdf": ("Onboarding Guide", "onboarding"),
     "HR Internal Guidelines (NT-HR-INT-001, v2026.1).pdf": ("HR Internal Guidelines", "hr_internal"),
+    "Company Overview (NT-HR-OVW-001, v2026.1).pdf": ("Company Overview", "company"),
 }
 
 TAG_LEVEL = {"ALL EMPLOYEES": 1, "MANAGER AND HR ONLY": 2, "HR ONLY": 3}

@@ -329,5 +329,28 @@
   "type": "not_in_docs",
   "role": "employee",
   "question": "Who is the CEO of NovaTech?"
+ },
+ {
+  "id": "C1",
+  "type": "lookup",
+  "role": "employee",
+  "question": "What is my company's name?",
+  "must_contain": [
+   "NovaTech"
+  ],
+  "expected_section": "1.1 Company Name"
+ },
+ {
+  "id": "C2",
+  "type": "lookup",
+  "role": "employee",
+  "question": "In which cities does the company have offices?",
+  "must_contain": [
+   "Bengaluru",
+   "Pune",
+   "Hyderabad",
+   "Gurugram"
+  ],
+  "expected_section": "1.2 Office Locations"
  }
 ]

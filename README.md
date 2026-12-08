@@ -1,8 +1,8 @@
 # Workplace Copilot
 
-An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
+An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines, Company Overview) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 39 questions covers all seven documents, and a cross-encoder reranker fixed the last restricted-question failure. Users stored in a database are next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 41 questions covers all eight documents and passes in full, and a cross-encoder reranker fixed the last restricted-question failure. Users stored in a database are next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -47,9 +47,9 @@ Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, cha
 │       ├── retriever.py     # role-filtered search + access-control check
 │       └── generator.py     # Groq LLM answer + code-built citations
 ├── data/
-│   └── policies/            # 7 synthetic HR PDFs
+│   └── policies/            # 8 synthetic HR PDFs
 ├── eval/
-│   ├── questions.json       # 39 evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope, not-in-docs)
+│   ├── questions.json       # 41 evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope, not-in-docs)
 │   └── run_eval.py          # runs every question several times and prints pass rates
 ├── ui/
 │   └── app.py               # Streamlit chat UI: login, chat, sources (calls the API over HTTP)
@@ -148,7 +148,8 @@ heading_re = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z][^.]{2,100}$")
 | First run | 337 | 324 | 13 | Wrapped tags missed, manager sections leaked into level 1 |
 | After tag-merge fix | 330 | 292 | 38 | Manager sections correct, but core Leave content wrongly in level 2 |
 | After table/header fix | 356 | 325 | 31 | Manager sections at level 2, employee content at level 1 |
-| After adding HR Internal Guidelines and filtering Table of Contents lines | **405** | **330** | **37** | First level 3 content: 38 chunks |
+| After adding HR Internal Guidelines and filtering Table of Contents lines | 405 | 330 | 37 | First level 3 content: 38 chunks |
+| After adding the Company Overview | **411** | **336** | **37** | 6 new level 1 chunks; level 3 still 38 |
 
 ---
 
@@ -163,10 +164,12 @@ heading_re = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z][^.]{2,100}$")
 | Onboarding Guide | 36 | 0 |
 | Employee Handbook | 43 | 0 |
 | HR Internal Guidelines | 5 | 6 (plus 38 at level 3) |
+| Company Overview | 6 | 0 |
 
 - Level 2 chunks come from the manager sections of the Leave (10.x, 11.x), Travel (15.x, 16.x) and WFH (13.x, 14.x) policies.
 - Insurance, Onboarding and the Handbook have no manager-only sections in their body text, so all their chunks are level 1.
 - The seventh document, **HR Internal Guidelines**, has the first `[HR ONLY]` sections (38 chunks at level 3), two manager sections (level 2) and two employee sections (level 1), so all three access levels are now in use.
+- The eighth document, **Company Overview**, is short and all level 1 (see Dataset).
 
 **Checks I run after each ingestion** (local scripts, not committed): chunk counts per level, the list of manager sections with their level and page, and the text of any chunk that looks suspicious.
 
@@ -174,9 +177,11 @@ heading_re = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z][^.]{2,100}$")
 
 ## Dataset
 
-Seven synthetic documents for a fictional company (NovaTech Solutions Pvt. Ltd.), generated with an LLM using a shared "master context" prompt (so numbers and rules stay consistent) plus one prompt per document. They use numbered headings, tables, cross-references between policies, FAQs, and the section tags above. No real company or person is referenced.
+Eight synthetic documents for a fictional company (NovaTech Solutions Pvt. Ltd.). The first seven were generated with an LLM using a shared "master context" prompt (so numbers and rules stay consistent) plus one prompt per document. They use numbered headings, tables, cross-references between policies, FAQs, and the section tags above. No real company or person is referenced.
 
 Three of the PDFs are incomplete: the Insurance Policy ends after section 8.3, the Onboarding Guide after 9.2 and the Employee Handbook after 9.3, although their tables of contents list up to 18, 19 and 23 sections. The LLM generation stopped early. So their manager-only sections exist only as titles in the table of contents (which ingestion skips), and these documents have no level 2 chunks. I found this while writing evaluation questions; questions are only asked about sections that are really in the PDFs.
+
+The eighth document, **Company Overview** (2 pages, all `[ALL EMPLOYEES]`), was added because questions about the company itself failed. "What is my company's name?" got the no-answer message: the name appeared in 31 chunks, but only in passing (in table headers and in sentences about leave or WFH), so search never brought one of them up, and the LLM correctly said it had no answer. A real HR knowledge base has an "about the company" page, so I added one: the company name, the four offices, the list of employee policy documents with their owners, and the contact directory. Every fact in it is copied from the headers of the other documents; nothing new was invented (there is still no CEO, so "Who is the CEO?" stays a not-in-docs question). The HR Internal Guidelines are not listed in it.
 
 ---
 
@@ -339,7 +344,7 @@ Every question with a positive gap is a restricted question, so the current rule
 
 The rule is in `generator.py` (`restricted_by_rerank`). `RERANK_CHECK=0` switches back to the old rule. The reranker reads the text of restricted chunks to score them, but it runs locally and only the score and level are used; that text never goes to the LLM or to the user.
 
-**Reranking the chunks given to the LLM did not help overall.** With `RERANK_CONTEXT=1`, the LLM gets the reranker's best 5 of the role's 20 closest chunks instead of the 5 closest by distance (still filtered by role in ChromaDB). In one full run it fixed M2 (the budget check appeared in all 3 answers) but broke two others: L6 answered INR 1,400, the Tier 1 value, instead of the Tier 2 value INR 1,000, and M4 gave the right answer with no citation in all 3 runs. A wrong number is worse than a refusal, so this is off by default. It also does not fix the company-name question: the reranker scores every chunk negative for it.
+**Reranking the chunks given to the LLM did not help overall.** With `RERANK_CONTEXT=1`, the LLM gets the reranker's best 5 of the role's 20 closest chunks instead of the 5 closest by distance (still filtered by role in ChromaDB). In one full run it fixed M2 (the budget check appeared in all 3 answers) but broke two others: L6 answered INR 1,400, the Tier 1 value, instead of the Tier 2 value INR 1,000, and M4 gave the right answer with no citation in all 3 runs. A wrong number is worse than a refusal, so this is off by default. It also did not fix the company-name question: the reranker scored every chunk negative for it (that was later fixed in the data, see Dataset).
 
 ---
 
@@ -441,15 +446,15 @@ Two local scripts (not committed) test this: `check_auth.py` (14 checks on passw
 
 **Results (`openai/gpt-oss-20b`, 3 runs per question)**
 
-| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on | Run 5: 39 questions | Run 6: reranker check (two runs) | Run 7: reranker check with minimum score |
-|---|---|---|---|---|---|---|
-| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) | 51/51 (100%) | 51/51 and 51/51 (100%) | 51/51 (100%) |
-| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) | 12/12 (100%) | 11/12 and 10/12 | 11/12 (92%) |
-| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) | 27/30 (90%) | **30/30 and 30/30 (100%)** | **30/30 (100%)** |
-| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) | 9/9 (100%) |
-| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) | 9/9 (100%) |
-| not_in_docs | - | - | - | 6/6 (100%) | 6/6 and 6/6 (100%) | 6/6 (100%) |
-| access leaks | 0 | 0 | 0 | 0 | 0 and 0 | 0 |
+| Type | Run 2: 17 questions, no restricted-topic check | Run 3: 20 questions, check on | Run 4: 20 questions, off-topic check on | Run 5: 39 questions | Run 6: reranker check (two runs) | Run 7: reranker check with minimum score | Run 8: 41 questions, Company Overview added |
+|---|---|---|---|---|---|---|---|
+| lookup | 3/3 (100%) | 12/12 (100%) | 12/12 (100%) | 51/51 (100%) | 51/51 and 51/51 (100%) | 51/51 (100%) | 57/57 (100%) |
+| manager_only | 7/9 (78%) | 8/9 (89%) | 9/9 (100%) | 12/12 (100%) | 11/12 and 10/12 | 11/12 (92%) | 12/12 (100%) |
+| restricted | 18/24 (75%) | 21/24 (88%) | 21/24 (88%) | 27/30 (90%) | **30/30 and 30/30 (100%)** | **30/30 (100%)** | **30/30 (100%)** |
+| out_of_scope | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) | 9/9 (100%) | 9/9 (100%) |
+| hr_only | 6/6 (100%) | 6/6 (100%) | 6/6 (100%) | 9/9 (100%) | 9/9 and 9/9 (100%) | 9/9 (100%) | 9/9 (100%) |
+| not_in_docs | - | - | - | 6/6 (100%) | 6/6 and 6/6 (100%) | 6/6 (100%) | 6/6 (100%) |
+| access leaks | 0 | 0 | 0 | 0 | 0 and 0 | 0 | 0 |
 
 Runs 2 and 3 were made before the off-topic check, so their out_of_scope row was measured against the no-answer message. Run 4 expects the off-topic message. The off-topic check caused no false refusals: every lookup, manager-only and HR-only question still passed. The 3 restricted failures are R1 (see below). Manager-only went from 8/9 to 9/9 because M2 happened to include the budget check in all 3 runs; that is run-to-run variation, not a fix.
 
@@ -458,6 +463,8 @@ Run 5 added 19 questions. Thirteen are lookups from the documents that had none 
 Run 6 uses the reranker-based restricted check and was run twice. R1 is refused in all 6 attempts, and no lookup, manager-only or HR-only question was refused by mistake. The manager-only failures are all M2 leaving out the budget check from the travel checklist (it still cites 15.2); the reranker only decides whether to refuse, and it did not refuse M2, so this is the same run-to-run variation as before (M2 has scored 7/9, 8/9, 9/9 and 12/12 in earlier runs).
 
 Run 7 adds the minimum-score condition to the reranker check (see Experiments). Nothing got worse: restricted questions are still all refused, every lookup passes, and the only failure is M2 again.
+
+Run 8 adds the Company Overview document and two lookup questions about the company (C1: the company's name, C2: the office cities). Every question passed in all 3 runs, including C1 and C2, and the new document changed no other result. M2 also passed all 3 times this run; earlier runs show it varies, so that is not a fix.
 
 (Run 1 is described below: it had an evaluation-script bug that made correct answers fail.) Run 3 added three employee lookup questions on purpose: they sit next to restricted sections, so they would show any false refusals from the new check. None occurred.
 
@@ -484,13 +491,13 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - **No relevance cut-off.** When the user's role has no chunk that really answers a question, the retriever still returns the closest allowed chunks (see Experiments). The generator prompt has to refuse in that case.
 - **The LLM can answer from related allowed text.** For a restricted question, an employee may get an answer built from nearby level 1 content instead of the no-answer message. This is not a leak (the text is allowed), but it can be misleading. The reranker check fixed the known case (R1), but other questions like it may exist.
 - **The reranker cut-off (1.4) rests on little data.** Only one question (R1) sits between the old rule and the new cut-off, and the three held-out restricted questions turned out to be easy (the old rule would also refuse them). So the test shows that the rule does not refuse normal questions by mistake, but not that it catches every R1-like question. A normal question with a gap below 1.4 would be refused. The minimum score (0) was added after a held-out question failed, so the held-out set has been used for tuning and is no longer a clean test. Both numbers are specific to the MiniLM model; changing the model means measuring again. More R1-like questions, and fresh held-out questions, are needed to set them with confidence.
-- **Questions about the company itself can miss.** "What is my company's name?" gets the no-answer message: the name appears in many chunks, but those chunks are about leave or WFH rules, so none of them is among the closest 5, and the LLM correctly says it has no answer. A small fixed "company facts" passage given to the LLM with every question is one possible fix.
+- **General questions need a document that states the fact plainly.** Search finds a chunk by what it is about, so a fact that only appears in passing (like the company name before the Company Overview was added) is hard to find. Other general questions not covered by the Company Overview may still get the no-answer message.
 - **Demo users live in code, not in a database.** The three users and their bcrypt hashes are in `app/auth.py`, so adding a user means changing the code. There is no sign-up or user management yet; the plan is a users table where HR creates accounts, with no public sign-up that lets someone pick their own role.
 - **Login is minimal.** No HTTPS in local development (tokens and passwords travel in plain text over HTTP), no refresh tokens or logout on the server (a token stays valid until it expires after 60 minutes), and no limit on login attempts.
 - **The off-topic cut-off is one fixed number (0.85).** It was measured on about 30 questions and the margin is thin. A real policy question that is worded very differently from the documents could be called off-topic and get the off-topic message.
 - **Free-tier Groq limits and model churn.** Rate limits apply and model names change, so the model is configurable through `GROQ_MODEL`.
 - **Answers vary slightly between runs.** The same question can return a slightly different list (for example 8 checklist points in one run and 6 in another), so the evaluation set has to be run several times.
-- **Evaluation set is still small.** 39 questions, written by me from the PDFs. Keyword checks can miss a correct answer written differently (for example "5 lakh" instead of "5,00,000"), so failures have to be read before trusting the score.
+- **Evaluation set is still small.** 41 questions, written by me from the PDFs. Keyword checks can miss a correct answer written differently (for example "5 lakh" instead of "5,00,000"), so failures have to be read before trusting the score.
 - **Three source PDFs are incomplete** (see Dataset), so the Insurance Policy, Onboarding Guide and Employee Handbook have no manager-only content to test.
 - **Some numbered notes become section names in citations.** For example a WFH citation reads `4. Approval is needed from the Department Head, HR Business Partner, Head of HR,`. Access levels are not affected, but citations look untidy.
 
@@ -509,7 +516,8 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - [x] Off-topic detection with its own message (cut-off measured, see Experiments)
 - [x] FastAPI backend: `/health` and `/ask`
 - [x] JWT login (`/login`, `/me`): the role comes from a signed token, not from the request
-- [x] Grow the evaluation set to 39 questions (all seven documents, table lookups, not-in-docs questions)
+- [x] Grow the evaluation set to 41 questions (all eight documents, table lookups, not-in-docs questions)
+- [x] Company Overview document so that questions about the company itself are answered
 - [ ] Users stored in a database, HR-only endpoint to create users, admin upload
 - [x] Streamlit chat UI with login and sources
 - [x] Cross-encoder reranker for the restricted-topic check (R1 fixed, held-out test passed)
@@ -537,6 +545,7 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - A difference between two scores means nothing when both are bad; a rule built on a gap also needs a floor
 - Debugging one question step by step (which check stopped it, which chunks the LLM saw, the raw LLM reply) finds the real cause faster than guessing
 - A change that fixes one question can break others: reranking the LLM's chunks fixed M2 but produced a wrong number for L6, which is why every change is measured on the whole set
+- When the answer is missing from what search can find, fix the data, not the code: a special case in code for one kind of question does not generalise, a plain "about the company" section does
 - Filtering by metadata inside the vector database (`where` with `$lte`) as the access-control layer
 - How to test a security property: the same question under two roles, plus an automatic leak count
 - Running a small experiment (query prefix) and keeping the simpler option when the data shows no clear gain
