@@ -20,6 +20,13 @@ RERANK_CHECK = os.getenv("RERANK_CHECK", "1") == "1"
 RERANK_POOL = 20      # chunks from the whole database that the reranker scores
 RERANK_MARGIN = 1.4   # refuse if the best restricted chunk is less than this far behind
                       # the best allowed chunk (reranker score units)
+RERANK_MIN_SCORE = 0.0  # ...and only if the reranker thinks that restricted chunk is relevant
+                        # (MiniLM scores below 0 mean "does not answer the question")
+
+# Experiment: choose the chunks given to the LLM with the reranker too.
+# RERANK_CONTEXT=1: take the role's 20 closest chunks, rerank them, give the best k to the LLM.
+# Off by default until the evaluation shows it helps.
+RERANK_CONTEXT = os.getenv("RERANK_CONTEXT", "0") == "1"
 
 # If even the closest chunk in the WHOLE database is farther than this,
 # the question is not about company policies (measured with check_scope.py).
@@ -107,11 +114,19 @@ def restricted_by_rerank(question, role):
     scored = rerank(question, retrieve(question, "hr", k=RERANK_POOL))
     allowed = [s for s, h in scored if h["meta"]["min_role_level"] <= level]
     restricted = [s for s, h in scored if h["meta"]["min_role_level"] > level]
-    if not restricted:
-        return False
+    if not restricted or restricted[0] < RERANK_MIN_SCORE:
+        return False                      # no relevant restricted chunk: let the LLM decide
     if not allowed:
         return True
     return allowed[0] - restricted[0] < RERANK_MARGIN
+
+
+def context_hits(question, role, k=5):
+    """The chunks given to the LLM. Always filtered by the role's level in ChromaDB."""
+    if RERANK_CONTEXT:
+        pool = retrieve(question, role, k=RERANK_POOL)      # still only chunks this role may see
+        return [h for _, h in rerank(question, pool)[:k]]
+    return retrieve(question, role, k)
 
 
 def answer(question, role, k=5):
@@ -122,7 +137,7 @@ def answer(question, role, k=5):
     if nearest and nearest[0]["distance"] > OFF_TOPIC_DISTANCE:
         return {"answer": OFF_TOPIC, "citations": []}
 
-    hits = retrieve(question, role, k)          
+    hits = context_hits(question, role, k)
     if not hits:
         return {"answer": NO_ANSWER, "citations": []}
 
