@@ -20,11 +20,11 @@ engine = create_engine(DB_URL)
 ROLES = ("employee", "manager", "hr")
 
 # Demo accounts for the synthetic company (bcrypt hashes; demo passwords are in the README).
-# (username, full name, role, password hash)
+# Fictional people. (username, first name, last name, role, password hash)
 DEMO_USERS = [
-    ("emp1", "Demo Employee", "employee", "$2b$12$dxEBTbA9NKyuei2A7rCvr..OJ9doIUNZBrdVNURItqjgg73Sr0tne"),
-    ("mgr1", "Demo Manager", "manager", "$2b$12$qEmOpxtOeo9c3R1jqAkTW.bXeS6swhs9m6STVC9eH0wbrYh65kcYa"),
-    ("hr1", "Demo HR", "hr", "$2b$12$xKNHJ/YqlvfkS2pRiqn./OgeA5/Ks7RPmhGgiaHXrhymHgM3HJ0ta"),
+    ("emp1", "Ananya", "Rao", "employee", "$2b$12$dxEBTbA9NKyuei2A7rCvr..OJ9doIUNZBrdVNURItqjgg73Sr0tne"),
+    ("mgr1", "Vikram", "Mehta", "manager", "$2b$12$qEmOpxtOeo9c3R1jqAkTW.bXeS6swhs9m6STVC9eH0wbrYh65kcYa"),
+    ("hr1", "Priya", "Nair", "hr", "$2b$12$xKNHJ/YqlvfkS2pRiqn./OgeA5/Ks7RPmhGgiaHXrhymHgM3HJ0ta"),
 ]
 
 
@@ -37,7 +37,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)  # login ID
-    full_name: Mapped[str] = mapped_column(String(100))  # two people may share a name
+    first_name: Mapped[str] = mapped_column(String(50))      # two people may share a name
+    last_name: Mapped[str] = mapped_column(String(50), default="")  # may be empty
     password_hash: Mapped[str] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20))
 
@@ -48,8 +49,8 @@ def init_db() -> None:
     with Session(engine) as session:
         if session.scalar(select(func.count()).select_from(User)) == 0:
             session.add_all(
-                User(username=u, full_name=n, role=r, password_hash=h)
-                for u, n, r, h in DEMO_USERS
+                User(username=u, first_name=f, last_name=l, role=r, password_hash=h)
+                for u, f, l, r, h in DEMO_USERS
             )
             session.commit()
 
@@ -60,10 +61,12 @@ def get_user(username: str) -> Optional[User]:
         return session.scalar(select(User).where(User.username == username))
 
 
-def create_user(username: str, full_name: str, password_hash: str, role: str) -> Optional[User]:
+def create_user(username: str, first_name: str, last_name: str, password_hash: str,
+                role: str) -> Optional[User]:
     """Save a new user and return it, or return None if the username is already taken."""
     with Session(engine) as session:
-        user = User(username=username, full_name=full_name, password_hash=password_hash, role=role)
+        user = User(username=username, first_name=first_name, last_name=last_name,
+                    password_hash=password_hash, role=role)
         session.add(user)
         try:
             session.commit()
@@ -81,4 +84,4 @@ if __name__ == "__main__":
     print(f"Database: {DB_URL}")
     print(f"{len(users)} users")
     for u in users:
-        print(f"  {u.id}  {u.username:10} {u.full_name:15} {u.role}")
+        print(f"  {u.id}  {u.username:10} {u.first_name + ' ' + u.last_name:18} {u.role}")

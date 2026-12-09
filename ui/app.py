@@ -47,6 +47,16 @@ def api_ask(question, token):
     )
 
 
+def api_create_user(token, username, first_name, last_name, password, role):
+    return requests.post(
+        f"{API_URL}/users",
+        json={"username": username, "first_name": first_name, "last_name": last_name,
+              "password": password, "role": role},
+        headers=auth_header(token),
+        timeout=TIMEOUT,
+    )
+
+
 # ---------- session state ----------
 # st.session_state keeps values for one browser tab between reruns.
 # Streamlit reruns this whole file after every click, so the token,
@@ -113,6 +123,54 @@ def show_message(msg):
                 st.caption(f"- {c}")
 
 
+# Friendly text for the rules that POST /users checks (FastAPI answers 422 when one is broken).
+FIELD_RULES = {
+    "username": "Username: 3 to 50 characters, lowercase letters, numbers, dot, underscore or hyphen.",
+    "first_name": "First name cannot be empty (at most 50 characters).",
+    "last_name": "Last name: at most 50 characters.",
+    "password": "Password: 8 to 72 characters.",
+    "role": "Role must be employee, manager or hr.",
+}
+
+
+def create_user_form():
+    """Sidebar form for HR to add a user through POST /users."""
+    with st.expander("Create user"):
+        with st.form("create_user", clear_on_submit=True):
+            username = st.text_input("Username", placeholder="for example rahul.s")
+            first_name = st.text_input("First name")
+            last_name = st.text_input("Last name (optional)")
+            password = st.text_input("Password", type="password")
+            role = st.selectbox("Role", ["employee", "manager", "hr"])
+            submitted = st.form_submit_button("Create")
+
+        if not submitted:
+            return
+        try:
+            r = api_create_user(st.session_state["token"], username.strip(), first_name, last_name,
+                                password, role)
+        except requests.RequestException:
+            st.error(f"Cannot reach the API at {API_URL}.")
+            return
+
+        if r.status_code == 201:
+            new = r.json()
+            st.success(f"User {new['username']} created ({new['role']}).")
+        elif r.status_code == 401:
+            log_out("Your session has expired. Please log in again.")
+            st.rerun()
+        elif r.status_code == 422:
+            detail = r.json().get("detail")
+            if isinstance(detail, str):                      # our own message
+                st.error(detail)
+            else:                                            # FastAPI's list of broken rules
+                fields = {e["loc"][-1] for e in detail if e.get("loc")}
+                for f in sorted(fields):
+                    st.error(FIELD_RULES.get(f, f"Check the field: {f}"))
+        else:                                                # 403, 409 and anything else
+            st.error(r.json().get("detail", f"Could not create the user (status {r.status_code})."))
+
+
 def chat_screen():
     user = st.session_state["user"]
 
@@ -125,9 +183,12 @@ def chat_screen():
         if st.button("Log out"):
             log_out()
             st.rerun()
+        if user["role"] == "hr":                             # only HR sees the form
+            st.divider()
+            create_user_form()
 
     st.title("Workplace Copilot")
-    st.subheader(f"Hello {user['username']}!")
+    st.subheader(f"Hello {user.get('first_name') or user['username']}!")
 
     for msg in st.session_state["messages"]:
         show_message(msg)

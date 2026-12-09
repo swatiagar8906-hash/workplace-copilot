@@ -2,7 +2,7 @@
 
 An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines, Company Overview) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token) and a Streamlit chat UI are built. An evaluation set of 41 questions covers all eight documents and passes in full, and a cross-encoder reranker fixed the last restricted-question failure. Users stored in a database are next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token), users stored in a SQLite database (HR creates accounts) and a Streamlit chat UI are built. An evaluation set of 41 questions covers all eight documents and passes in full, and a cross-encoder reranker fixed the last restricted-question failure. Tests in the repository and deployment are next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -26,10 +26,11 @@ User (role) → question → retriever (filter: min_role_level <= user level)
             → LLM via Groq (answers only from numbered passages, or NOT_FOUND)
             → answer + citations built by code from chunk metadata
 
-FastAPI: POST /login (username + password) → signed JWT with the user's role
+FastAPI: POST /login (username + password) → checked against the users table (SQLite) → signed JWT with the user's role
          POST /ask (question + token) → role read from the token → the pipeline above → JSON answer
+         POST /users (HR token only) → new row in the users table
 
-Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, chat box → /ask with the token
+Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, chat box → /ask with the token, HR form → /users
 ```
 
 ---
@@ -39,8 +40,9 @@ Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, cha
 ```
 ├── app/
 │   ├── __init__.py
-│   ├── main.py              # FastAPI app: /health, /login, /me and /ask
-│   ├── auth.py              # demo users, password check (bcrypt), JWT create/verify
+│   ├── main.py              # FastAPI app: /health, /login, /me, /ask and /users
+│   ├── auth.py              # password check and hashing (bcrypt), JWT create/verify
+│   ├── db.py                # users table (SQLAlchemy + SQLite), demo users, create/find a user
 │   └── rag/
 │       ├── __init__.py
 │       ├── ingest.py        # PDFs → section-wise chunks → embeddings → ChromaDB
@@ -52,8 +54,9 @@ Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, cha
 │   ├── questions.json       # 41 evaluation questions (lookup, manager-only, HR-only, restricted, out-of-scope, not-in-docs)
 │   └── run_eval.py          # runs every question several times and prints pass rates
 ├── ui/
-│   └── app.py               # Streamlit chat UI: login, chat, sources (calls the API over HTTP)
+│   └── app.py               # Streamlit chat UI: login, chat, sources, HR "Create user" form (calls the API over HTTP)
 ├── .env                     # GROQ_API_KEY and JWT_SECRET (not committed)
+├── users.db                 # users database, created on first run (not committed)
 ├── try_models.py            # lists the Groq models your API key can use
 ├── requirements.txt
 └── README.md
@@ -246,13 +249,15 @@ python -m uvicorn app.main:app --reload
 
 Then open http://127.0.0.1:8000/docs. FastAPI builds this page from the code, so every endpoint can be tried there (see [API](#api-built)).
 
+On first start the server creates `users.db` in the project folder with the three demo users. To look at it, run `python -m app.db` (it lists usernames, names and roles, never hashes). To use another database, set `USERS_DB_URL` in `.env` (for example a PostgreSQL URL); SQLAlchemy keeps the code the same.
+
 To use the chat UI, keep the API running and start Streamlit in a second terminal (with the venv activated):
 
 ```bash
 streamlit run ui/app.py
 ```
 
-It opens http://localhost:8501. Log in with a demo user (see the [API](#api-built) section) and ask a question. Answers show their sources underneath. The UI talks to the API at `http://127.0.0.1:8000`; set the `API_URL` environment variable to use another address.
+It opens http://localhost:8501. Log in with a demo user (see the [API](#api-built) section) and ask a question. The page greets the user by first name, and answers show their sources underneath. HR users also get a **Create user** form in the sidebar (username, first name, last name, password, role); it shows a clear message for each rule that is broken. The form is only hidden from other roles for convenience; the server itself refuses them with 403. The UI talks to the API at `http://127.0.0.1:8000`; set the `API_URL` environment variable to use another address.
 
 What the UI does with each API reply:
 
@@ -389,8 +394,9 @@ Access control held at answer level: employee answers cited only level 1 section
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}`. Tells you the server is running; it does not touch the database or the LLM | 200 |
 | `POST /login` | Body: `{"username": "...", "password": "..."}`. Returns `{"access_token": "...", "token_type": "bearer", "expires_in_minutes": 60}` | 200, 401 (wrong username or password), 422 |
-| `GET /me` | Returns the user the token belongs to: `{"username": "emp1", "role": "employee"}` | 200, 401 |
+| `GET /me` | Returns the user the token belongs to: `{"username": "emp1", "role": "employee", "first_name": "Ananya"}`. Username and role come from the token, the first name from the database | 200, 401 |
 | `POST /ask` | Header `Authorization: Bearer <token>`, body `{"question": "..."}`. Returns `{"answer": "...", "citations": [...]}` | 200, 401 (missing, invalid or expired token), 404 (off-topic question), 422 (missing or wrong fields, sent by FastAPI) |
+| `POST /users` | HR only. Header `Authorization: Bearer <token>`, body `{"username": "rahul.s", "first_name": "Rahul", "last_name": "Sharma", "password": "...", "role": "employee"}`. Returns `{"id", "username", "first_name", "last_name", "role"}`, never the password or its hash | 201, 401, 403 (not HR), 409 (username taken), 422 (a rule broken: username 3-50 lowercase letters, numbers, `.` `_` `-`; first name required; password 8-72 characters; role employee, manager or hr) |
 
 ```bash
 # 1. log in and copy the access_token from the reply
@@ -409,17 +415,17 @@ FastAPI also serves an interactive page at `/docs` and the machine-readable desc
 
 **Demo users** (for trying the project only)
 
-| Username | Password | Role |
-|---|---|---|
-| `emp1` | `employee123` | employee |
-| `mgr1` | `manager123` | manager |
-| `hr1` | `hr123` | hr |
+| Username | Password | Name | Role |
+|---|---|---|---|
+| `emp1` | `employee123` | Ananya Rao | employee |
+| `mgr1` | `manager123` | Vikram Mehta | manager |
+| `hr1` | `hr123` | Priya Nair | hr |
 
-Only bcrypt hashes of these passwords are stored in `app/auth.py`, never the passwords themselves.
+These fictional users are added to `users.db` only when its users table is empty (the first run), so there is always an HR account that can create the others. Only bcrypt hashes are stored, never the passwords themselves.
 
 **How login works**
 
-1. `/login` checks the password against the stored bcrypt hash. An unknown user and a wrong password get the same 401 message, so the reply does not reveal which usernames exist.
+1. `/login` looks the user up in the `users` table and checks the password against the stored bcrypt hash. An unknown user and a wrong password get the same 401 message, so the reply does not reveal which usernames exist.
 2. The server creates a JWT whose payload holds the username, the role and an expiry time (60 minutes), and signs it with `JWT_SECRET` (HS256).
 3. The client sends the token with every request. The server checks the signature and the expiry and reads the role from the token. A token that was changed (for example a role edited to `hr`) no longer matches its signature and gets 401.
 4. `/ask` does not accept a role from the client at all. Sending `"role": "hr"` in the body is ignored.
@@ -429,8 +435,10 @@ Only bcrypt hashes of these passwords are stored in `app/auth.py`, never the pas
 - **401 for a missing, invalid or expired token**, and for a wrong login. The user is not identified, so they have to log in (again).
 - **404 for off-topic questions** (`{"detail": "I can only answer questions about company policies..."}`). Nothing in any policy is related to the question.
 - **200 for restricted questions.** A logged-in user asking about a section above their level gets the normal no-answer message with status 200, the same as a question that is not in the documents. A 403 would tell the user that a hidden section exists.
+- **403 for a non-HR user calling `POST /users`.** Here a 403 reveals nothing: everyone knows that creating accounts is an HR task.
+- **409 for a username that is already taken.** The database's unique rule on `username` decides this, not a check before saving, so two requests at the same moment cannot both create the same username.
 
-Two local scripts (not committed) test this: `check_auth.py` (14 checks on passwords and tokens: wrong password, unknown user, edited token, expired token, token signed with another secret) and `check_api.py` (17 checks on the endpoints: 401 without a token, the body role being ignored, an employee getting the no-answer message for the salary-band question while HR gets the numbers, 404 for off-topic).
+Three local scripts (not committed) test this: `check_auth.py` (14 checks on passwords and tokens: wrong password, unknown user, edited token, expired token, token signed with another secret), `check_api.py` (17 checks on the endpoints: 401 without a token, the body role being ignored, an employee getting the no-answer message for the salary-band question while HR gets the numbers, 404 for off-topic), and `check_users.py` (19 checks on `POST /users` against a temporary database: 401 without a token, 403 for employee and manager, 201 for HR with no hash in the reply, the new user can log in with the right role, 409 for a taken username, 422 for each broken rule).
 
 ---
 
@@ -492,7 +500,9 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - **The LLM can answer from related allowed text.** For a restricted question, an employee may get an answer built from nearby level 1 content instead of the no-answer message. This is not a leak (the text is allowed), but it can be misleading. The reranker check fixed the known case (R1), but other questions like it may exist.
 - **The reranker cut-off (1.4) rests on little data.** Only one question (R1) sits between the old rule and the new cut-off, and the three held-out restricted questions turned out to be easy (the old rule would also refuse them). So the test shows that the rule does not refuse normal questions by mistake, but not that it catches every R1-like question. A normal question with a gap below 1.4 would be refused. The minimum score (0) was added after a held-out question failed, so the held-out set has been used for tuning and is no longer a clean test. Both numbers are specific to the MiniLM model; changing the model means measuring again. More R1-like questions, and fresh held-out questions, are needed to set them with confidence.
 - **General questions need a document that states the fact plainly.** Search finds a chunk by what it is about, so a fact that only appears in passing (like the company name before the Company Overview was added) is hard to find. Other general questions not covered by the Company Overview may still get the no-answer message.
-- **Demo users live in code, not in a database.** The three users and their bcrypt hashes are in `app/auth.py`, so adding a user means changing the code. There is no sign-up or user management yet; the plan is a users table where HR creates accounts, with no public sign-up that lets someone pick their own role.
+- **User management is basic.** HR can create users, but nobody can edit or delete a user or change a password yet. There is deliberately no public sign-up, because a sign-up form would let anyone pick their own role.
+- **Demo passwords are public and weak.** They are listed in this README and are added on every fresh database; a real deployment would create the first HR account from a secret instead.
+- **No database migrations.** `create_all` creates missing tables but does not change existing ones, so after a change to the users table `users.db` has to be deleted and recreated (it only holds demo data). A real project would use a migration tool such as Alembic.
 - **Login is minimal.** No HTTPS in local development (tokens and passwords travel in plain text over HTTP), no refresh tokens or logout on the server (a token stays valid until it expires after 60 minutes), and no limit on login attempts.
 - **The off-topic cut-off is one fixed number (0.85).** It was measured on about 30 questions and the margin is thin. A real policy question that is worded very differently from the documents could be called off-topic and get the off-topic message.
 - **Free-tier Groq limits and model churn.** Rate limits apply and model names change, so the model is configurable through `GROQ_MODEL`.
@@ -518,7 +528,8 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - [x] JWT login (`/login`, `/me`): the role comes from a signed token, not from the request
 - [x] Grow the evaluation set to 41 questions (all eight documents, table lookups, not-in-docs questions)
 - [x] Company Overview document so that questions about the company itself are answered
-- [ ] Users stored in a database, HR-only endpoint to create users, admin upload
+- [x] Users stored in a database (SQLite + SQLAlchemy), HR-only `POST /users`, HR form in the UI
+- [ ] Edit and delete users, password change, admin upload of new policy PDFs
 - [x] Streamlit chat UI with login and sources
 - [x] Cross-encoder reranker for the restricted-topic check (R1 fixed, held-out test passed)
 - [ ] More R1-like questions to check the reranker cut-off
@@ -560,6 +571,10 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - Designing responses so they do not leak: a restricted question and a missing one get the same reply, and only clearly off-topic questions are told apart
 - Basics of a FastAPI backend: endpoints, request bodies, the auto-generated `/docs` page, and what HTTP status codes (200, 401, 404, 422) mean
 - How JWT works: the payload can be read by anyone but not changed, because the signature made with the server's secret would no longer match; the server keeps no session and trusts only what it signed
+- An ORM (SQLAlchemy): a Python class is a table and an object is a row; the same code works with SQLite or PostgreSQL by changing one URL
+- Storing users in a database instead of in code, seeding a first HR account so that someone can create the others, and letting the database's unique rule catch duplicate usernames
+- Returning only safe fields with a response model (`UserOut`), so a password hash can never leave the server by mistake
+- When 403 is right (creating users) and when it is not (restricted policy questions)
 - Storing passwords as bcrypt hashes instead of plain text, and giving the same reply for an unknown user and a wrong password
 - 401 means "we don't know who you are, log in"; 403 means "we know who you are, but you may not see this". Here a restricted question gets neither, because both would reveal that a hidden section exists
 

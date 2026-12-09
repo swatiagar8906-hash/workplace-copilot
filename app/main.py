@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import (TOKEN_MINUTES, check_config, create_token, decode_token, hash_password,
                       verify_login)
-from app.db import create_user, init_db
+from app.db import create_user, get_user, init_db
 from app.rag.generator import answer
 from app.rag.retriever import ROLE_LEVEL, OFF_TOPIC
 
@@ -31,7 +31,8 @@ class AskRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     # lowercase only, so "Rahul" and "rahul" cannot become two different accounts
     username: str = Field(min_length=3, max_length=50, pattern=r"^[a-z0-9._-]+$")
-    full_name: str = Field(min_length=1, max_length=100)
+    first_name: str = Field(min_length=1, max_length=50)
+    last_name: str = Field(default="", max_length=50)       # optional: some people use one name
     password: str = Field(min_length=8, max_length=72)
     role: Literal["employee", "manager", "hr"]
 
@@ -40,7 +41,8 @@ class UserOut(BaseModel):
     # what /users sends back: never the password or its hash
     id: int
     username: str
-    full_name: str
+    first_name: str
+    last_name: str
     role: str
 
 
@@ -86,7 +88,10 @@ def login(req: LoginRequest):
     responses={401: {"description": "Missing, invalid or expired token"}},
 )
 def me(user: dict = Depends(current_user)):
-    return user
+    # username and role come from the signed token; the first name is read from the
+    # database, so a corrected name shows at once (a token keeps its data for 60 minutes)
+    row = get_user(user["username"])
+    return {**user, "first_name": row.first_name if row else ""}
 
 
 @app.post(
@@ -126,11 +131,12 @@ def add_user(req: CreateUserRequest, user: dict = Depends(current_user)):
     if len(req.password.encode()) > 72:    # bcrypt reads at most 72 bytes
         raise HTTPException(status_code=422, detail="The password is too long (at most 72 bytes).")
 
-    full_name = req.full_name.strip()
-    if not full_name:                      # only spaces is not a name
-        raise HTTPException(status_code=422, detail="The full name cannot be empty.")
+    first_name, last_name = req.first_name.strip(), req.last_name.strip()
+    if not first_name:                     # only spaces is not a name
+        raise HTTPException(status_code=422, detail="The first name cannot be empty.")
 
-    new = create_user(req.username, full_name, hash_password(req.password), req.role)
+    new = create_user(req.username, first_name, last_name, hash_password(req.password), req.role)
     if new is None:
         raise HTTPException(status_code=409, detail="This username is already taken. Please choose another one.")
-    return UserOut(id=new.id, username=new.username, full_name=new.full_name, role=new.role)
+    return UserOut(id=new.id, username=new.username, first_name=new.first_name,
+                   last_name=new.last_name, role=new.role)

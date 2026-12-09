@@ -21,7 +21,7 @@ TOKEN_MINUTES = 60
 # Users live in the database (app/db.py). This hash is checked when the username
 # does not exist, so a wrong username and a wrong password take about the same time
 # and look the same to the caller.
-_DUMMY_HASH = DEMO_USERS[0][3].encode()
+_DUMMY_HASH = DEMO_USERS[0][4].encode()
 
 
 def _secret() -> str:
