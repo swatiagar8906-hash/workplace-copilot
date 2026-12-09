@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Tests (not needed to run the app)
+pytest==8.4.2

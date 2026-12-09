@@ -2,7 +2,7 @@
 
 An AI assistant that answers employee questions from company HR documents (Leave, Work From Home, Insurance, Travel, Employee Handbook, Onboarding, HR Internal Guidelines, Company Overview) using **Retrieval-Augmented Generation (RAG)** with **section-level role-based access control**. An employee never receives text from a manager-only section, because that text is filtered out before it reaches the LLM.
 
-> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token), users stored in a SQLite database (HR creates accounts) and a Streamlit chat UI are built. An evaluation set of 41 questions covers all eight documents and passes in full, and a cross-encoder reranker fixed the last restricted-question failure. Tests in the repository and deployment are next. See the [Roadmap](#roadmap).
+> **Status:** 🚧 In progress. Ingestion, the role-aware retriever, the Groq-based generator (answers with citations), a FastAPI backend (`/ask`), JWT login (the role comes from a signed token), users stored in a SQLite database (HR creates accounts) and a Streamlit chat UI are built. An evaluation set of 41 questions covers all eight documents and passes in full, and a cross-encoder reranker fixed the last restricted-question failure. 47 automated tests (pytest) check the API and login without calling the LLM. Deployment is next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -58,7 +58,15 @@ Streamlit UI (separate program) → HTTP → FastAPI: login form → /login, cha
 ├── .env                     # GROQ_API_KEY and JWT_SECRET (not committed)
 ├── users.db                 # users database, created on first run (not committed)
 ├── try_models.py            # lists the Groq models your API key can use
+├── tests/                   # pytest: login, tokens, API rules, POST /users (no LLM, see Tests)
+│   ├── conftest.py          # shared setup: temporary users database, fake RAG, test helpers
+│   ├── fake_rag.py          # a fake of the RAG modules: fixed answers, records the role it receives
+│   ├── test_auth.py
+│   ├── test_api.py
+│   └── test_users.py
+├── pytest.ini
 ├── requirements.txt
+├── requirements-dev.txt     # requirements.txt + pytest
 └── README.md
 ```
 
@@ -438,9 +446,29 @@ These fictional users are added to `users.db` only when its users table is empty
 - **403 for a non-HR user calling `POST /users`.** Here a 403 reveals nothing: everyone knows that creating accounts is an HR task.
 - **409 for a username that is already taken.** The database's unique rule on `username` decides this, not a check before saving, so two requests at the same moment cannot both create the same username.
 
-Three local scripts (not committed) test this: `check_auth.py` (14 checks on passwords and tokens: wrong password, unknown user, edited token, expired token, token signed with another secret), `check_api.py` (17 checks on the endpoints: 401 without a token, the body role being ignored, an employee getting the no-answer message for the salary-band question while HR gets the numbers, 404 for off-topic), and `check_users.py` (19 checks on `POST /users` against a temporary database: 401 without a token, 403 for employee and manager, 201 for HR with no hash in the reply, the new user can log in with the right role, 409 for a taken username, 422 for each broken rule).
+These rules are covered by the automated tests (see [Tests](#tests)).
 
 ---
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest            # or pytest -v to see every test name
+```
+
+47 tests run in a few seconds. They need no LLM, no internet, no `db/` folder and no `.env`, so they work on a fresh clone:
+
+- **The RAG code is replaced by a fake** (`tests/fake_rag.py`, a technique called mocking). It gives fixed answers (the no-answer message for an employee asking about salary bands, the off-topic message for "weather") and records the role it was called with. That is how a test can check that the role comes from the token: an employee token with `"role": "hr"` in the body still reaches the RAG code as `employee`.
+- **Users go to a temporary database**, so the real `users.db` is never changed, and tokens are signed with a test secret.
+
+| File | Tests | What they check |
+|---|---|---|
+| `test_auth.py` | 15 | Demo logins and roles, wrong password, unknown user, password over 72 bytes, password hashing with a new salt each time; expired, forged, unsigned (`"none"`), broken-signature and no-expiry tokens are all rejected |
+| `test_api.py` | 18 | `/health`, `/login` (same 401 text for unknown user and wrong password), `/me` (role from the token, first name from the database), 401 without or with a bad token (and the RAG code is not reached), the role in the request body is ignored, 200 with the no-answer message for a restricted question, 404 for off-topic |
+| `test_users.py` | 14 | `POST /users`: 401 without a token, 403 for employee and manager, 201 for HR with no hash in the reply, the new user can log in with the right role, last name optional, 409 for a taken username, 422 for seven broken rules |
+
+What the tests do **not** cover is the quality of the answers, which depends on the real retriever and LLM; that is what the evaluation below measures.
 
 ## Evaluation
 
@@ -529,6 +557,7 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - [x] Grow the evaluation set to 41 questions (all eight documents, table lookups, not-in-docs questions)
 - [x] Company Overview document so that questions about the company itself are answered
 - [x] Users stored in a database (SQLite + SQLAlchemy), HR-only `POST /users`, HR form in the UI
+- [x] Automated tests with pytest (47, no LLM needed)
 - [ ] Edit and delete users, password change, admin upload of new policy PDFs
 - [x] Streamlit chat UI with login and sources
 - [x] Cross-encoder reranker for the restricted-topic check (R1 fixed, held-out test passed)
@@ -575,6 +604,7 @@ Not every restricted failure had the same cause, so each needed a different fix.
 - Storing users in a database instead of in code, seeding a first HR account so that someone can create the others, and letting the database's unique rule catch duplicate usernames
 - Returning only safe fields with a response model (`UserOut`), so a password hash can never leave the server by mistake
 - When 403 is right (creating users) and when it is not (restricted policy questions)
+- Writing tests with pytest (`assert`, fixtures, `parametrize`) and replacing the slow, paid parts (the LLM, the vector database) with a fake, so the API's own rules can be tested quickly and for free
 - Storing passwords as bcrypt hashes instead of plain text, and giving the same reply for an unknown user and a wrong password
 - 401 means "we don't know who you are, log in"; 403 means "we know who you are, but you may not see this". Here a restricted question gets neither, because both would reveal that a hidden section exists
 
