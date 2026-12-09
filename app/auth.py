@@ -52,6 +52,11 @@ def verify_login(username: str, password: str) -> Optional[dict]:
     return None
 
 
+def hash_password(password: str) -> str:
+    """bcrypt hash of a new password (cost 12). The password itself is never stored."""
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=12)).decode()
+
+
 def create_token(username: str, role: str, minutes: int = TOKEN_MINUTES) -> str:
     now = datetime.now(timezone.utc)
     payload = {

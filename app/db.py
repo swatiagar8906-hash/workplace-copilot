@@ -11,6 +11,7 @@ import os
 from typing import Optional
 
 from sqlalchemy import Integer, String, create_engine, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 DB_URL = os.getenv("USERS_DB_URL", "sqlite:///./users.db")
@@ -57,6 +58,20 @@ def get_user(username: str) -> Optional[User]:
     """The user with this username, or None."""
     with Session(engine) as session:
         return session.scalar(select(User).where(User.username == username))
+
+
+def create_user(username: str, full_name: str, password_hash: str, role: str) -> Optional[User]:
+    """Save a new user and return it, or return None if the username is already taken."""
+    with Session(engine) as session:
+        user = User(username=username, full_name=full_name, password_hash=password_hash, role=role)
+        session.add(user)
+        try:
+            session.commit()
+        except IntegrityError:           # the unique rule on username was broken
+            session.rollback()
+            return None
+        session.refresh(user)            # load the id the database gave it
+        return user
 
 
 if __name__ == "__main__":
